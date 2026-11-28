@@ -10,6 +10,11 @@
 - **In Hàng Loạt (Batch Plotting):** 
   - Tự động nhận diện khung bản vẽ và in hàng loạt Layout/Model chỉ với vài cú click.
   - Tối ưu hóa hiệu năng in ấn và quản lý các thiết lập máy in chuyên nghiệp.
+  - **Sort order — Auto:** Sắp xếp theo Priority 1, Priority 2, Base Point và Tolerance như trước.
+  - **Sort order — Manual:** Giữ thứ tự khung đã chọn trong **Manual Select** bằng click hoặc Fence (`F`). **Add** nối các khung mới vào cuối; **Remove** giữ nguyên thứ tự các khung còn lại. Chọn Manual tự chuyển sang Manual Select; chọn Auto Select sẽ đưa Sort order về Auto.
+  - **Chọn nơi lưu:** Nút Browse mở hộp Save File của AutoCAD với danh sách file; chọn thư mục và nhập tên file để cập nhật Folder/File Name.
+  - **PNG:** Tùy chọn **Transparent Background** xuất nền trong suốt khi bật, nền trắng khi tắt. JPG luôn dùng nền trắng.
+  - **File trung gian:** Khi gộp PDF, xuất ảnh hoặc mở PDF Editor, các PDF từng trang nằm trong thư mục tạm riêng. Thư mục đầu ra chỉ nhận PDF đã gộp hoặc ảnh. File tạm được dọn sau khi xử lý thành công (hoặc khi đóng PDF Editor); nếu xử lý lỗi, đường dẫn khôi phục được ghi ở dòng lệnh AutoCAD. Chế độ xuất PDF riêng lẻ vẫn lưu từng file như trước.
 - **Biên Tập PDF Tích Hợp (PDF Editor):**
   - Xem trước tài liệu PDF trực quan (sử dụng thư viện hiển thị tốc độ cao).
   - Ghép nhiều tệp PDF riêng lẻ thành một tệp duy nhất (Merge PDF).

@@ -1,7 +1,7 @@
 <Window x:Class="TPL.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="TPL" Width="565" Height="505"
+        Title="TPL" Width="565" Height="535"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None" AllowsTransparency="True"
         Background="Transparent" ShowInTaskbar="True"
@@ -464,7 +464,7 @@
 					<!-- Options Grid -->
 					<Grid Margin="0,6,0,0">
 						<Grid.ColumnDefinitions>
-							<ColumnDefinition Width="140" />
+							<ColumnDefinition Width="130" />
 							<ColumnDefinition Width="*" />
 						</Grid.ColumnDefinitions>
 
@@ -482,7 +482,7 @@
 
 						<!-- Image Options -->
 						<Border Grid.Column="1" Background="{StaticResource SurfaceBrush}" CornerRadius="6" Padding="10,8"
-								BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Margin="15,0,0,0" Height="80" VerticalAlignment="Top">
+								BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Margin="15,0,0,0" MinHeight="80" VerticalAlignment="Top">
 							<StackPanel>
 								<!-- Row 1: Checkbox -->
 								<CheckBox x:Name="chkConvertImage" Content="Convert to Image"
@@ -506,6 +506,20 @@
 										<TextBlock Text="DPI:" Style="{StaticResource FieldLabel}" Margin="10,-3,8,0" Width="30" />
 										<TextBox x:Name="txtDpi" Text="600" VerticalAlignment="Top" Style="{StaticResource DarkTextBox}" Width="55" Height="25" TextAlignment="Center" Margin="-10,-3,0,0" />
 									</StackPanel>
+									<CheckBox x:Name="chkTransparentBackground" Content="Transparent Background" IsChecked="True"
+                                              FontSize="10" Margin="0,6,0,0"
+                                              ToolTip="Keep the PNG background transparent. Uncheck for a white background.">
+										<CheckBox.Style>
+											<Style TargetType="CheckBox" BasedOn="{StaticResource DarkCheck}">
+												<Setter Property="Visibility" Value="Collapsed"/>
+												<Style.Triggers>
+													<DataTrigger Binding="{Binding IsChecked, ElementName=rbPng}" Value="True">
+														<Setter Property="Visibility" Value="Visible"/>
+													</DataTrigger>
+												</Style.Triggers>
+											</Style>
+										</CheckBox.Style>
+									</CheckBox>
 								</StackPanel>
 							</StackPanel>
 						</Border>
@@ -519,8 +533,8 @@
 					<Border Background="{StaticResource SurfaceBrush}" CornerRadius="6"
                             BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="10,6" Height="102">
 						<StackPanel>
-							<RadioButton x:Name="rbCurrent" GroupName="Scope" Content="Auto Select" IsChecked="True" Style="{StaticResource DarkRadio}" Checked="TriggerPreview" Height="20" />
-							<RadioButton x:Name="rbSelect" GroupName="Scope" Content="Manual Select" Style="{StaticResource DarkRadio}" Checked="TriggerPreview" Height="20" />
+							<RadioButton x:Name="rbCurrent" GroupName="Scope" Content="Auto Select" IsChecked="True" Style="{StaticResource DarkRadio}" Checked="SelectionModeChanged" Height="20" />
+							<RadioButton x:Name="rbSelect" GroupName="Scope" Content="Manual Select" Style="{StaticResource DarkRadio}" Checked="SelectionModeChanged" Height="20" />
 							<StackPanel Orientation="Horizontal" Margin="0,4,0,0" IsEnabled="{Binding IsChecked, ElementName=rbSelect}" HorizontalAlignment="Center" Width="189">
 								<Button x:Name="btnSelectManual" Content="Select" Height="30" Width="60" Style="{StaticResource DarkButton}" Background="{StaticResource TrackBrush}" Click="BtnSelectManual_Click" Margin="0,0,3,0" FontSize="11" />
 								<Button x:Name="btnAddManual" Content="Add" Height="30" Width="60" Style="{StaticResource DarkButton}" Background="{StaticResource TrackBrush}" Click="BtnAddManual_Click" Margin="0,0,3,0" FontSize="11" />
@@ -533,36 +547,47 @@
 					<TextBlock Text="5. SORT ORDER" Style="{StaticResource SectionHeader}" Margin="0,10,0,6" FontSize="12"/>
 					<Border Background="{StaticResource SurfaceBrush}" CornerRadius="6"
                             BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="10,6">
-						<Grid>
-							<Grid.ColumnDefinitions>
-								<ColumnDefinition Width="80"/>
-								<ColumnDefinition Width="*"/>
-							</Grid.ColumnDefinitions>
-							<Grid.RowDefinitions>
-								<RowDefinition Height="34"/>
-								<RowDefinition Height="34"/>
-								<RowDefinition Height="34"/>
-								<RowDefinition Height="34"/>
-								<RowDefinition Height="30"/>
-							</Grid.RowDefinitions>
-							<TextBlock Grid.Row="0" Text="Priority 1:" Style="{StaticResource FieldLabel}"/>
-							<ComboBox x:Name="cbOrd1" Grid.Row="0" Style="{StaticResource DarkComboBox}"
-                                      SelectionChanged="TriggerPreviewCombo" Grid.ColumnSpan="2" Margin="74,2,0,2"/>
-							<TextBlock Grid.Row="1" Text="Priority 2:" Style="{StaticResource FieldLabel}"/>
-							<ComboBox x:Name="cbOrd2" Grid.Row="1" Style="{StaticResource DarkComboBox}"
-                                      SelectionChanged="TriggerPreviewCombo" Grid.ColumnSpan="2" Margin="74,2,0,2"/>
-							<TextBlock Grid.Row="2" Text="Base Point:" Style="{StaticResource FieldLabel}"/>
-							<ComboBox x:Name="cbBase" Grid.Row="2" Style="{StaticResource DarkComboBox}"
-                                      SelectionChanged="TriggerPreviewCombo" Grid.ColumnSpan="2" Margin="74,2,0,2"/>
-							<TextBlock Grid.Row="3" Text="Tolerance:" Style="{StaticResource FieldLabel}"/>
-							<TextBox x:Name="txtFuzz" Grid.Row="3" Text="100"
-                                     Style="{StaticResource DarkTextBox}" Height="26" LostFocus="TriggerPreviewText" Grid.ColumnSpan="2" Margin="74,4,0,4"/>
-							<CheckBox x:Name="chkMark" Grid.Row="4" Content="Mark plot regions"
-                                      Style="{StaticResource DarkCheck}" Checked="TriggerPreviewCheck" Unchecked="TriggerPreviewCheck" HorizontalAlignment="Left" Margin="0,3,0,3" Width="121" Grid.ColumnSpan="2"/>
-							<Button x:Name="btnDeleteMarks" Grid.Row="4" Grid.Column="1" Content="Delete"
-                                    Style="{StaticResource DarkButton}" Background="{StaticResource TrackBrush}" HorizontalAlignment="Right" Height="25"
-                                    Click="BtnDeleteMarks_Click"/>
-						</Grid>
+						<StackPanel>
+							<StackPanel Orientation="Horizontal" Height="24" Margin="0,0,0,6">
+								<RadioButton x:Name="rbSortAuto" GroupName="SortMode" Content="Auto" IsChecked="True"
+                                             Style="{StaticResource DarkRadio}" Checked="SortModeChanged" Margin="0,0,18,0"
+                                             ToolTip="Sort by priority, base point and tolerance."/>
+								<RadioButton x:Name="rbSortManual" GroupName="SortMode" Content="Manual"
+                                             Style="{StaticResource DarkRadio}" Checked="SortModeChanged"
+                                             ToolTip="Follow Manual Select order. Click frames in order or type F to select with a fence."/>
+							</StackPanel>
+							<Grid x:Name="pnlAutoSort" IsEnabled="{Binding IsChecked, ElementName=rbSortAuto}">
+								<Grid.ColumnDefinitions>
+									<ColumnDefinition Width="80"/>
+									<ColumnDefinition Width="*"/>
+								</Grid.ColumnDefinitions>
+								<Grid.RowDefinitions>
+									<RowDefinition Height="34"/>
+									<RowDefinition Height="34"/>
+									<RowDefinition Height="34"/>
+									<RowDefinition Height="34"/>
+								</Grid.RowDefinitions>
+								<TextBlock Grid.Row="0" Text="Priority 1:" Style="{StaticResource FieldLabel}"/>
+								<ComboBox x:Name="cbOrd1" Grid.Row="0" Style="{StaticResource DarkComboBox}"
+                                          SelectionChanged="TriggerPreviewCombo" Grid.ColumnSpan="2" Margin="74,2,0,2"/>
+								<TextBlock Grid.Row="1" Text="Priority 2:" Style="{StaticResource FieldLabel}"/>
+								<ComboBox x:Name="cbOrd2" Grid.Row="1" Style="{StaticResource DarkComboBox}"
+                                          SelectionChanged="TriggerPreviewCombo" Grid.ColumnSpan="2" Margin="74,2,0,2"/>
+								<TextBlock Grid.Row="2" Text="Base Point:" Style="{StaticResource FieldLabel}"/>
+								<ComboBox x:Name="cbBase" Grid.Row="2" Style="{StaticResource DarkComboBox}"
+                                          SelectionChanged="TriggerPreviewCombo" Grid.ColumnSpan="2" Margin="74,2,0,2"/>
+								<TextBlock Grid.Row="3" Text="Tolerance:" Style="{StaticResource FieldLabel}"/>
+								<TextBox x:Name="txtFuzz" Grid.Row="3" Text="100"
+                                         Style="{StaticResource DarkTextBox}" Height="26" LostFocus="TriggerPreviewText" Grid.ColumnSpan="2" Margin="74,4,0,4"/>
+							</Grid>
+							<Grid Height="30">
+								<CheckBox x:Name="chkMark" Content="Mark plot regions"
+                                          Style="{StaticResource DarkCheck}" Checked="TriggerPreviewCheck" Unchecked="TriggerPreviewCheck" HorizontalAlignment="Left" Margin="0,3,0,3" Width="121"/>
+								<Button x:Name="btnDeleteMarks" Content="Delete"
+                                        Style="{StaticResource DarkButton}" Background="{StaticResource TrackBrush}" HorizontalAlignment="Right" Height="25"
+                                        Click="BtnDeleteMarks_Click"/>
+							</Grid>
+						</StackPanel>
 					</Border>
 
 					<!-- Section 6: Orientation -->

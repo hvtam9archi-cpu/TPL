@@ -31,6 +31,12 @@ namespace TPL
 			None = 6
 		}
 
+		public enum SortMode
+		{
+			Auto,
+			Manual
+		}
+
 		public enum BasePoint
 		{
 			BottomLeft,
@@ -56,6 +62,7 @@ namespace TPL
 			public FrameType FrameType { get; set; }
 			public List<string> FrameNames { get; set; } = new List<string>();
 			public SelectionMode SelectionMode { get; set; }
+			public SortMode SortMode { get; set; }
 			public SortOrder GroupOrder { get; set; } // ORD1
 			public SortOrder CrossGroupOrder { get; set; } // ORD2
 			public BasePoint SortBasePoint { get; set; }
@@ -67,6 +74,7 @@ namespace TPL
 			public bool ConvertToImage { get; set; }
 			public bool PdfEditor { get; set; }
 			public string ImageFormat { get; set; } = "PNG";
+			public bool TransparentBackground { get; set; } = true;
 			public int ImageDpi { get; set; } = 600;
 			public List<ObjectId> ManualSelectionIds { get; set; } = new List<ObjectId>();
 		}

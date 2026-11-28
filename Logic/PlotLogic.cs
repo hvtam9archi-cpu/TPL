@@ -115,7 +115,7 @@ namespace TPL
 			{
 				// Filter INSERT + tên block cụ thể.
 				// Thêm *U* để bắt dynamic block (entity lưu anonymous name *Uxx).
-				string blockNameFilter = string.Join(",", settings.FrameNames);
+				string blockNameFilter = string.Join(",", settings.FrameNames.Select(EscapeFilterName));
 				if (!string.IsNullOrEmpty(blockNameFilter))
 				{
 					blockNameFilter += ",`*U*"; // backtick escape ký tự * đầu tiên cho AutoCAD wildcard
@@ -128,7 +128,7 @@ namespace TPL
 			}
 			else
 			{
-				string layerNames = string.Join(",", settings.FrameNames);
+				string layerNames = string.Join(",", settings.FrameNames.Select(EscapeFilterName));
 				if (string.IsNullOrEmpty(layerNames)) layerNames = "*";
 				return AddLayoutFilter(new TypedValue[] {
 					new((int)DxfCode.Start, "LWPOLYLINE"),
@@ -137,13 +137,26 @@ namespace TPL
 			}
 		}
 
+		// Configured names are literals. In AutoCAD filters, @, #, . and other
+		// punctuation are wildcard syntax unless escaped with a reverse quote.
+		private static string EscapeFilterName(string name)
+		{
+			var escaped = new System.Text.StringBuilder(name.Length);
+			foreach (char character in name)
+			{
+				if (!char.IsLetterOrDigit(character)) escaped.Append('`');
+				escaped.Append(character);
+			}
+			return escaped.ToString();
+		}
+
 		private static TypedValue[] AddLayoutFilter(TypedValue[] entityFilter, string layoutName)
 		{
 			if (string.IsNullOrWhiteSpace(layoutName)) return entityFilter;
 
 			var result = new TypedValue[entityFilter.Length + 1];
 			Array.Copy(entityFilter, result, entityFilter.Length);
-			result[result.Length - 1] = new TypedValue((int)DxfCode.LayoutName, layoutName);
+			result[result.Length - 1] = new TypedValue((int)DxfCode.LayoutName, EscapeFilterName(layoutName));
 			return result;
 		}
 
@@ -397,7 +410,8 @@ namespace TPL
 
 		public static void SortFrames(List<PlotFrame> frames, PlotHelper.PlotSettingsData settings)
 		{
-			if (settings.GroupOrder == PlotHelper.SortOrder.SelectionOrder || settings.GroupOrder == PlotHelper.SortOrder.None)
+			if (settings.SortMode == PlotHelper.SortMode.Manual ||
+				settings.GroupOrder == PlotHelper.SortOrder.SelectionOrder || settings.GroupOrder == PlotHelper.SortOrder.None)
 				return;
 
 			PlotHelper.SortOrder primaryOrder = settings.GroupOrder;
@@ -710,6 +724,8 @@ namespace TPL
 			ProgressWindow progressWin = null;
 			var pendingPlotSettings = new HashSet<PlotSettings>(plotJobs.Select(job => job.Ps));
 			var generatedFiles = new List<string>();
+			TemporaryPlotDirectory temporaryOutput = null;
+			bool outputCompleted = false;
 			int errorCount = 0;
 			string firstPlotError = null;
 			try
@@ -717,6 +733,12 @@ namespace TPL
 				bgPlot = (short)Application.GetSystemVariable("BACKGROUNDPLOT");
 				Application.SetSystemVariable("BACKGROUNDPLOT", 0);
 				backgroundPlotDisabled = true;
+
+				// Keep intermediate PDFs away from the destination. Individual PDF/PLT
+				// exports still go directly to the selected folder.
+				if (isFilePrinter && ext == ".pdf" && (settings.MergePdfs || settings.ConvertToImage || settings.PdfEditor))
+					temporaryOutput = new TemporaryPlotDirectory();
+				string workingDirectory = temporaryOutput?.DirectoryPath ?? outDir;
 
 				progressWin = new ProgressWindow(L10n.T("prog_title"), plotJobs.Count);
 				try
@@ -758,9 +780,10 @@ namespace TPL
 							do
 							{
 								fileName = $"{baseName}_{fileCounter:D2}{ext}";
-								filePath = Path.Combine(outDir, fileName);
+								filePath = Path.Combine(workingDirectory, fileName);
 								fileCounter++;
-							} while (File.Exists(filePath));
+							} while (File.Exists(filePath) || (settings.ConvertToImage &&
+								File.Exists(Path.Combine(outDir, Path.ChangeExtension(fileName, settings.ImageFormat.ToLowerInvariant())))));
 						}
 						else
 						{
@@ -865,29 +888,23 @@ namespace TPL
 						}
 					}
 
-					string finalPath = generatedFiles.Count > 0 ? generatedFiles[0] : null;
-					if (settings.MergePdfs && generatedFiles.Count > 1
+					string finalPath = temporaryOutput == null && generatedFiles.Count > 0 ? generatedFiles[0] : null;
+					if (settings.MergePdfs && generatedFiles.Count > 0
 						&& generatedFiles.All(f => f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
 					{
 						try
 						{
 							progressWin.SetSubTitle(L10n.T("prog_merging"));
 							string mergedPath = Path.Combine(outDir, $"{baseName}.pdf");
-							using (var outDoc = new PdfDocument())
-							{
-								foreach (string f in generatedFiles)
-									using (var inDoc = PdfReader.Open(f, PdfDocumentOpenMode.Import))
-										for (int p = 0; p < inDoc.PageCount; p++)
-											outDoc.AddPage(inDoc.Pages[p]);
-								PdfOutput.Save(outDoc, mergedPath);
-							}
-							foreach (string f in generatedFiles) { try { File.Delete(f); } catch { } }
+							PdfOutput.Merge(generatedFiles, mergedPath);
+							outputCompleted = true;
 							ed.WriteMessage($"\nMerge OK: {mergedPath}");
 							finalPath = mergedPath;
 						}
 						catch (System.Exception ex) { ed.WriteMessage($"\nMerge error: {ex.Message}"); }
 					}
-					else if (settings.ConvertToImage && generatedFiles.All(f => f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
+					else if (settings.ConvertToImage && generatedFiles.Count > 0
+						&& generatedFiles.All(f => f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)))
 					{
 						try
 						{
@@ -896,29 +913,13 @@ namespace TPL
 							for (int i = 0; i < generatedFiles.Count; i++)
 							{
 								string pdfFile = generatedFiles[i];
-								string imgExt = settings.ImageFormat.ToLower();
-								string imgPath = Path.ChangeExtension(pdfFile, imgExt);
-
-								using (var docPdf = PdfiumViewer.PdfDocument.Load(pdfFile))
-								{
-									// Auto-calculate size from DPI
-									var size = docPdf.PageSizes[0];
-									int width = (int)(size.Width * settings.ImageDpi / 72.0);
-									int height = (int)(size.Height * settings.ImageDpi / 72.0);
-
-									var renderFlags = PdfiumViewer.PdfRenderFlags.Annotations;
-									if (settings.ImageFormat == "PNG")
-										renderFlags |= PdfiumViewer.PdfRenderFlags.Transparent;
-									using var image = docPdf.Render(0, width, height, settings.ImageDpi, settings.ImageDpi, renderFlags);
-									if (settings.ImageFormat == "JPG")
-										image.Save(imgPath, System.Drawing.Imaging.ImageFormat.Jpeg);
-									else
-										image.Save(imgPath, System.Drawing.Imaging.ImageFormat.Png);
-								}
+								string imgExt = settings.ImageFormat.ToLowerInvariant();
+								string imgPath = Path.Combine(outDir, Path.ChangeExtension(Path.GetFileName(pdfFile), imgExt));
+								ImageOutput.SaveFirstPage(pdfFile, imgPath, settings.ImageDpi, settings.TransparentBackground);
 								imageFiles.Add(imgPath);
-								try { File.Delete(pdfFile); } catch { }
 							}
 
+							outputCompleted = true;
 							ed.WriteMessage($"\nConvert Image OK: {imageFiles.Count} files.");
 							if (imageFiles.Count > 0) finalPath = imageFiles[0];
 						}
@@ -951,6 +952,12 @@ namespace TPL
 								Application.ShowModelessWindow(editor);
 							else
 								editor.Activate();
+
+							if (temporaryOutput != null)
+							{
+								editor.OwnTemporaryPlotDirectory(temporaryOutput);
+								temporaryOutput = null;
+							}
 						}
 						catch (System.Exception ex) { ed.WriteMessage($"\nPDF Editor error: {ex.Message}"); }
 					}
@@ -998,6 +1005,20 @@ namespace TPL
 					ed.UpdateScreen();
 				}
 				catch { }
+				if (temporaryOutput != null)
+				{
+					try
+					{
+						if (outputCompleted || !Directory.EnumerateFileSystemEntries(temporaryOutput.DirectoryPath).Any())
+							temporaryOutput.Dispose();
+						else
+							ed.WriteMessage($"\n[TPL] Intermediate PDFs kept for recovery: {temporaryOutput.DirectoryPath}");
+					}
+					catch (System.Exception ex)
+					{
+						System.Diagnostics.Trace.WriteLine($"[TPL] Temporary plot folder '{temporaryOutput.DirectoryPath}': {ex}");
+					}
+				}
 			}
 		}
 	}

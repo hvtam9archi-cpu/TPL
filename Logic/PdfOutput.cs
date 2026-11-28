@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
@@ -7,6 +8,18 @@ namespace TPL
 {
 	internal static class PdfOutput
 	{
+		internal static void Merge(IEnumerable<string> sourcePaths, string destinationPath)
+		{
+			using var document = new PdfDocument();
+			foreach (string path in sourcePaths)
+			{
+				using var source = PdfReader.Open(path, PdfDocumentOpenMode.Import);
+				for (int page = 0; page < source.PageCount; page++)
+					document.AddPage(source.Pages[page]);
+			}
+			Save(document, destinationPath);
+		}
+
 		// Write beside the destination so replacement stays on the same volume.
 		internal static void Save(PdfDocument document, string destinationPath)
 		{

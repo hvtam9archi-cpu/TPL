@@ -19,7 +19,6 @@ namespace TPL
 
 			cbOrd1.Items.Add(L10n.T("sort_lr")); cbOrd1.Items.Add(L10n.T("sort_rl"));
 			cbOrd1.Items.Add(L10n.T("sort_tb")); cbOrd1.Items.Add(L10n.T("sort_bt"));
-			cbOrd1.Items.Add(L10n.T("sort_sel"));
 			cbOrd1.SelectedIndex = 0;
 
 			cbOrd2.Items.Add(L10n.T("sort_none")); cbOrd2.Items.Add(L10n.T("sort_lr"));
@@ -42,7 +41,11 @@ namespace TPL
 				else { rbLayerMode.IsChecked = true; txtLayers.Text = string.Join(", ", ls.FrameNames); }
 				rbCurrent.IsChecked = ls.SelectionMode == PlotHelper.SelectionMode.CurrentLayout;
 				rbSelect.IsChecked = ls.SelectionMode == PlotHelper.SelectionMode.Manual;
-				cbOrd1.SelectedIndex = (int)ls.GroupOrder < cbOrd1.Items.Count ? (int)ls.GroupOrder : 0;
+				bool manualSort = ls.SortMode == PlotHelper.SortMode.Manual || ls.GroupOrder == PlotHelper.SortOrder.SelectionOrder;
+				rbSortManual.IsChecked = manualSort;
+				rbSortAuto.IsChecked = !manualSort;
+				if (manualSort) rbSelect.IsChecked = true;
+				cbOrd1.SelectedIndex = (int)ls.GroupOrder >= 0 && (int)ls.GroupOrder < cbOrd1.Items.Count ? (int)ls.GroupOrder : 0;
 				int crossGroupOrder = (int)ls.CrossGroupOrder;
 				cbOrd2.SelectedIndex = crossGroupOrder >= (int)PlotHelper.SortOrder.LeftToRight
 					&& crossGroupOrder <= (int)PlotHelper.SortOrder.BottomToTop
@@ -56,6 +59,7 @@ namespace TPL
 				chkConvertImage.IsChecked = ls.ConvertToImage;
 				chkPdfEditor.IsChecked = ls.PdfEditor;
 				if (ls.ImageFormat == "JPG") rbJpg.IsChecked = true; else rbPng.IsChecked = true;
+				chkTransparentBackground.IsChecked = ls.TransparentBackground;
 				txtDpi.Text = ls.ImageDpi.ToString();
 				txtFileName.Text = ls.BaseFileName;
 
@@ -291,22 +295,56 @@ namespace TPL
 		private static PromptSelectionResult SelectFrameTemplates(
 			Editor editor,
 			PlotHelper.PlotSettingsData settings,
-			string message)
+			string message,
+			out List<ObjectId> orderedIds)
 		{
 			var options = new PromptSelectionOptions { MessageForAdding = message };
 			var filter = new SelectionFilter(PlotLogic.GetFilter(settings));
+			var selectionOrder = new List<ObjectId>();
+			var selectedIds = new HashSet<ObjectId>();
+			orderedIds = new List<ObjectId>();
+
+			// Capture each click/fence batch in the order supplied by AutoCAD. Track
+			// removals too, so removing and reselecting a frame moves it to the end.
+			void OnAdded(object sender, SelectionAddedEventArgs args)
+			{
+				foreach (ObjectId id in args.AddedObjects.GetObjectIds())
+					if (selectedIds.Add(id)) selectionOrder.Add(id);
+			}
+			void OnRemoved(object sender, SelectionRemovedEventArgs args)
+			{
+				var removedIds = new HashSet<ObjectId>(args.RemovedObjects.GetObjectIds());
+				selectionOrder.RemoveAll(removedIds.Contains);
+				selectedIds.ExceptWith(removedIds);
+			}
 
 			// Let TPL report the final valid-frame count once. AutoCAD otherwise reports
 			// the preliminary anonymous dynamic-block count and a "filtered out" message.
 			editor.WriteMessage(message);
 			object originalNoMutt = Application.GetSystemVariable("NOMUTT");
+			editor.SelectionAdded += OnAdded;
+			editor.SelectionRemoved += OnRemoved;
 			try
 			{
 				Application.SetSystemVariable("NOMUTT", 1);
-				return editor.GetSelection(options, filter);
+				PromptSelectionResult result = editor.GetSelection(options, filter);
+				if (result.Status == PromptStatus.OK)
+				{
+					// The final set is authoritative (Undo, filters and other reactors may
+					// change it). Append any IDs supplied without selection events last.
+					ObjectId[] finalIds = result.Value.GetObjectIds();
+					var remainingIds = new HashSet<ObjectId>(finalIds);
+					foreach (ObjectId id in selectionOrder)
+						if (remainingIds.Remove(id)) orderedIds.Add(id);
+					foreach (ObjectId id in finalIds)
+						if (remainingIds.Remove(id)) orderedIds.Add(id);
+				}
+				return result;
 			}
 			finally
 			{
+				editor.SelectionAdded -= OnAdded;
+				editor.SelectionRemoved -= OnRemoved;
 				Application.SetSystemVariable("NOMUTT", originalNoMutt);
 			}
 		}
@@ -346,13 +384,13 @@ namespace TPL
 				doc = Application.DocumentManager.MdiActiveDocument;
 				if (doc == null || doc.IsDisposed) return;
 				Editor ed = doc.Editor;
-				PromptSelectionResult psr = SelectFrameTemplates(ed, ds, L10n.T("msg_sel_frames"));
+				PromptSelectionResult psr = SelectFrameTemplates(ed, ds, L10n.T("msg_sel_frames"), out List<ObjectId> orderedIds);
 				if (psr.Status == PromptStatus.OK)
 				{
 					tempManualSelectionIds.Clear();
 					var frameNames = new HashSet<string>(ds.FrameNames, StringComparer.OrdinalIgnoreCase);
 					using var tr = doc.Database.TransactionManager.StartTransaction();
-					foreach (ObjectId id in psr.Value.GetObjectIds())
+					foreach (ObjectId id in orderedIds)
 					{
 						if (ds.FrameType != PlotHelper.FrameType.Block || IsConfiguredBlockFrame(id, tr, frameNames))
 							tempManualSelectionIds.Add(id);
@@ -386,14 +424,14 @@ namespace TPL
 				doc = Application.DocumentManager.MdiActiveDocument;
 				if (doc == null || doc.IsDisposed) return;
 				Editor ed = doc.Editor;
-				PromptSelectionResult psr = SelectFrameTemplates(ed, ds, "Select frames to Add");
+				PromptSelectionResult psr = SelectFrameTemplates(ed, ds, "Select frames to Add", out List<ObjectId> orderedIds);
 				if (psr.Status == PromptStatus.OK)
 				{
 					int addedCount = 0;
 					var existingIds = new HashSet<ObjectId>(tempManualSelectionIds);
 					var frameNames = new HashSet<string>(ds.FrameNames, StringComparer.OrdinalIgnoreCase);
 					using var tr = doc.Database.TransactionManager.StartTransaction();
-					foreach (ObjectId id in psr.Value.GetObjectIds())
+					foreach (ObjectId id in orderedIds)
 					{
 						if (!existingIds.Add(id)) continue;
 
@@ -428,7 +466,7 @@ namespace TPL
 				doc = Application.DocumentManager.MdiActiveDocument;
 				if (doc == null || doc.IsDisposed) return;
 				Editor ed = doc.Editor;
-				PromptSelectionResult psr = SelectFrameTemplates(ed, ds, "Select frames to Remove");
+				PromptSelectionResult psr = SelectFrameTemplates(ed, ds, "Select frames to Remove", out _);
 				if (psr.Status == PromptStatus.OK)
 				{
 					var idsToRemove = new HashSet<ObjectId>(psr.Value.GetObjectIds());
@@ -458,7 +496,7 @@ namespace TPL
 					System.Windows.MessageBox.Show("Vui lòng chọn thư mục xuất file.", L10n.T("warn_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
 					return;
 				}
-				if (Settings.Fuzz < 0)
+				if (Settings.SortMode == PlotHelper.SortMode.Auto && Settings.Fuzz < 0)
 				{
 					System.Windows.MessageBox.Show("Sai số sắp xếp không được âm.", L10n.T("warn_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
 					return;

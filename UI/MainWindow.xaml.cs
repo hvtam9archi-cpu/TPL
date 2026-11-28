@@ -174,6 +174,20 @@ namespace TPL
 		}
 
 		// ── Preview triggers ──
+		private void SortModeChanged(object sender, RoutedEventArgs e)
+		{
+			if (isInitializing) return;
+			if (rbSortManual.IsChecked == true) rbSelect.IsChecked = true;
+			TriggerPreviewInternal();
+		}
+
+		private void SelectionModeChanged(object sender, RoutedEventArgs e)
+		{
+			if (isInitializing) return;
+			if (rbCurrent.IsChecked == true) rbSortAuto.IsChecked = true;
+			TriggerPreviewInternal();
+		}
+
 		private void TriggerPreview(object sender, RoutedEventArgs e) => TriggerPreviewInternal();
 		private void TriggerPreviewCombo(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => TriggerPreviewInternal();
 		private void TriggerPreviewText(object sender, RoutedEventArgs e) => TriggerPreviewInternal();
@@ -188,9 +202,30 @@ namespace TPL
 		// ── Browse folder ──
 		private void BtnBrowsePath_Click(object sender, RoutedEventArgs e)
 		{
-			using var fbd = new System.Windows.Forms.FolderBrowserDialog();
-			if (fbd.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-				txtPath.Text = fbd.SelectedPath;
+			try
+			{
+				string extension = chkConvertImage.IsChecked == true
+					? (rbPng.IsChecked == true ? "png" : "jpg")
+					: (cbPrinters.SelectedItem?.ToString().IndexOf("pdf", StringComparison.OrdinalIgnoreCase) >= 0 ? "pdf" : "plt");
+				string folder = txtPath.Text.Trim();
+				if (!Directory.Exists(folder))
+					folder = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+				string baseName = string.IsNullOrWhiteSpace(txtFileName.Text) ? "Drawing1" : txtFileName.Text.Trim();
+				if (baseName.EndsWith("." + extension, StringComparison.OrdinalIgnoreCase))
+					baseName = Path.GetFileNameWithoutExtension(baseName);
+
+				// Use AutoCAD's file browser: location, file list and editable output name.
+				var dialog = new Autodesk.AutoCAD.Windows.SaveFileDialog(
+					"TPL — Select Output File", Path.Combine(folder, baseName + "." + extension),
+					extension, "TPL.Output", Autodesk.AutoCAD.Windows.SaveFileDialog.SaveFileDialogFlags.NoUrls);
+				if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+				txtPath.Text = Path.GetDirectoryName(dialog.Filename);
+				txtFileName.Text = Path.GetFileNameWithoutExtension(dialog.Filename);
+			}
+			catch (Exception ex)
+			{
+				System.Windows.MessageBox.Show(ex.Message, "TPL — Select Output File", MessageBoxButton.OK, MessageBoxImage.Warning);
+			}
 		}
 
 		// ── Edit style ──
@@ -316,7 +351,9 @@ namespace TPL
 			};
 			string namesStr = rbBlockMode.IsChecked == true ? txtBlocks.Text : txtLayers.Text;
 			data.FrameNames = namesStr.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(n => n.Trim()).ToList();
-			data.SelectionMode = rbSelect.IsChecked == true ? PlotHelper.SelectionMode.Manual : PlotHelper.SelectionMode.CurrentLayout;
+			data.SortMode = rbSortManual.IsChecked == true ? PlotHelper.SortMode.Manual : PlotHelper.SortMode.Auto;
+			data.SelectionMode = data.SortMode == PlotHelper.SortMode.Manual || rbSelect.IsChecked == true
+				? PlotHelper.SelectionMode.Manual : PlotHelper.SelectionMode.CurrentLayout;
 			data.GroupOrder = (PlotHelper.SortOrder)(cbOrd1.SelectedIndex >= 0 ? cbOrd1.SelectedIndex : 0);
 			int o2 = cbOrd2.SelectedIndex >= 0 ? cbOrd2.SelectedIndex : 0;
 			data.CrossGroupOrder = o2 == 0 ? PlotHelper.SortOrder.None : (PlotHelper.SortOrder)(o2 - 1);
@@ -328,6 +365,7 @@ namespace TPL
 			data.ConvertToImage = chkConvertImage.IsChecked == true;
 			data.PdfEditor = chkPdfEditor.IsChecked == true;
 			data.ImageFormat = rbJpg.IsChecked == true ? "JPG" : "PNG";
+			data.TransparentBackground = chkTransparentBackground.IsChecked == true;
 			data.ImageDpi = int.TryParse(txtDpi.Text, out int dpi) ? dpi : 600;
 			data.BaseFileName = txtFileName.Text;
 			if (rbOrientPortrait.IsChecked == true)
