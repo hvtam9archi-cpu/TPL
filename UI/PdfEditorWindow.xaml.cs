@@ -33,9 +33,6 @@ namespace TPL
 		public System.Drawing.Color GroupColor { get; set; }
 		public string DisplayName { get; set; }
 
-		/// <summary>Lazy preview cache. Populated only after the page is selected.</summary>
-		public byte[] PreviewData { get; set; }
-
 		/// <summary>Nhãn nguồn gốc: "Plot" cho xuất từ AutoCAD, "File" cho thêm từ file.</summary>
 		public string SourceLabel { get; set; } = "Plot";
 
@@ -134,8 +131,11 @@ namespace TPL
 		private readonly ObservableCollection<int> _zoomPercentOptions = new(StandardZoomPercentages);
 		private readonly PdfPreviewViewer _pdfViewer;
 		private readonly PdfPreviewZoomController _previewZoomController;
-		private MemoryStream _currentPreviewStream;
-		private int _previewRequestId;
+		private const int PreviewCacheCount = 6;
+		private const long PreviewCacheBytes = 64L * 1024 * 1024;
+		private readonly LinkedList<(PdfPageViewModel Page, int Rotation, PdfPreview Preview)> _previewCache = new();
+		private CancellationTokenSource _previewCancellation;
+		private (PdfPageViewModel Page, int Rotation) _previewSelection;
 		private int? _customZoomPercentage;
 		private bool _isUpdatingZoomSelection;
 		private HwndSource _hwndSource;
@@ -469,65 +469,92 @@ namespace TPL
 		// ─── Page Selection → Preview ───────────────────────────────────────
 		private async void LstPages_SelectionChanged(object sender, SelectionChangedEventArgs e)
 		{
-			if (_isReordering) return;
+			if (_isReordering || _isClosing) return;
+			var item = lstPages.SelectedItem as PdfPageViewModel;
+			int rotation = item?.RotationDelta ?? 0;
+			if (_previewSelection == (item, rotation)) return;
+			_previewSelection = (item, rotation);
+
+			_previewCancellation?.Cancel();
 			_previewZoomController.CancelPendingZoom();
-			int requestId = ++_previewRequestId;
-
-			if (lstPages.SelectedItem is PdfPageViewModel item)
+			if (item == null)
 			{
-				try
+				ShowPreviewStatus("Select a page to preview");
+				return;
+			}
+
+			using var cancellation = new CancellationTokenSource();
+			_previewCancellation = cancellation;
+			CancellationToken token = cancellation.Token;
+			try
+			{
+				var cached = _previewCache.First;
+				while (cached != null && (cached.Value.Page != item || cached.Value.Rotation != rotation))
+					cached = cached.Next;
+
+				if (cached == null)
 				{
-					byte[] previewData = item.PreviewData;
-					if (previewData == null || previewData.Length == 0)
+					int viewportHeight = _pdfViewer.Renderer.ClientSize.Height;
+					ShowPreviewStatus("Loading preview…");
+					await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+					token.ThrowIfCancellationRequested();
+					PdfPreview preview = await PdfPreview.LoadAsync(item.SourceFile, item.PageIndex, rotation, viewportHeight, token);
+					if (token.IsCancellationRequested)
 					{
-						string sourceFile = item.SourceFile;
-						int pageIndex = item.PageIndex;
-						int rotationDelta = item.RotationDelta;
-						previewData = await Task.Run(() => BuildPreviewData(sourceFile, pageIndex, rotationDelta));
-
-						if (requestId != _previewRequestId || _isClosing || lstPages.SelectedItem != item)
-							return;
-
-						item.PreviewData = previewData;
-					}
-
-					if (requestId != _previewRequestId || _isClosing || lstPages.SelectedItem != item)
+						preview.Dispose();
 						return;
-
-					var oldDoc = _pdfViewer.Document;
-					var oldStream = _currentPreviewStream;
-
-					var ms = new MemoryStream(previewData, writable: false);
-					PdfiumViewer.PdfDocument pdfDoc;
-					try
-					{
-						pdfDoc = PdfiumViewer.PdfDocument.Load(ms);
 					}
-					catch
-					{
-						ms.Dispose();
-						throw;
-					}
-
-					_currentPreviewStream = ms;
-					_pdfViewer.Document = pdfDoc;
-					_ = _pdfViewer.Renderer.PrepareZoomPreviewAsync(previewData);
-					UpdateZoomControls();
-
-					oldDoc?.Dispose();
-					oldStream?.Dispose();
-					txtNoPreview.Visibility = Visibility.Collapsed;
+					cached = _previewCache.AddFirst((item, rotation, preview));
 				}
-				catch (Exception ex)
+				else
 				{
-					System.Diagnostics.Debug.WriteLine($"[PdfEditor] Preview error: {ex.Message}");
+					_previewCache.Remove(cached);
+					_previewCache.AddFirst(cached);
+				}
+
+				_pdfViewer.ShowPreview(cached.Value.Preview);
+				pdfHost.Visibility = Visibility.Visible;
+				txtNoPreview.Visibility = Visibility.Collapsed;
+				UpdateZoomControls();
+				TrimPreviewCache();
+			}
+			catch (OperationCanceledException) when (token.IsCancellationRequested)
+			{
+				// Selecting another row or closing supersedes this request.
+			}
+			catch (Exception ex)
+			{
+				System.Diagnostics.Trace.WriteLine($"[PdfEditor] Preview '{item.DisplayName}': {ex}");
+				if (!token.IsCancellationRequested)
+				{
+					_previewSelection = default;
+					ShowPreviewStatus("Preview unavailable");
 				}
 			}
-			else
+			finally
 			{
-				// Không có trang nào được chọn → hiện placeholder
-				txtNoPreview.Visibility = Visibility.Visible;
-				UpdateZoomControls();
+				if (_previewCancellation == cancellation) _previewCancellation = null;
+			}
+		}
+
+		private void ShowPreviewStatus(string message)
+		{
+			_pdfViewer.HidePreview();
+			pdfHost.Visibility = Visibility.Hidden;
+			txtNoPreview.Text = message;
+			txtNoPreview.Visibility = Visibility.Visible;
+			UpdateZoomControls();
+		}
+
+		private void TrimPreviewCache()
+		{
+			long size = _previewCache.Sum(entry => entry.Preview.SizeInBytes);
+			while (_previewCache.Count > 1 && (_previewCache.Count > PreviewCacheCount || size > PreviewCacheBytes))
+			{
+				PdfPreview preview = _previewCache.Last.Value.Preview;
+				_previewCache.RemoveLast();
+				size -= preview.SizeInBytes;
+				preview.Dispose();
 			}
 		}
 
@@ -609,35 +636,6 @@ namespace TPL
 			}
 		}
 
-		private static byte[] BuildPreviewData(string sourceFile, int pageIndex, int rotationDelta)
-		{
-			if (pageIndex == -1 && rotationDelta == 0)
-				return File.ReadAllBytes(sourceFile);
-
-			using var sourceDoc = PdfReader.Open(sourceFile, PdfDocumentOpenMode.Import);
-			using var previewDoc = new PdfSharp.Pdf.PdfDocument();
-
-			if (pageIndex == -1)
-			{
-				for (int i = 0; i < sourceDoc.PageCount; i++)
-				{
-					var page = previewDoc.AddPage(sourceDoc.Pages[i]);
-					if (rotationDelta != 0)
-						page.Rotate = (page.Rotate + rotationDelta) % 360;
-				}
-			}
-			else
-			{
-				var page = previewDoc.AddPage(sourceDoc.Pages[pageIndex]);
-				if (rotationDelta != 0)
-					page.Rotate = (page.Rotate + rotationDelta) % 360;
-			}
-
-			using var output = new MemoryStream();
-			previewDoc.Save(output);
-			return output.ToArray();
-		}
-
 		// ─── Toolbar Actions ────────────────────────────────────────────────
 
 		private async void BtnAdd_Click(object sender, RoutedEventArgs e)
@@ -677,21 +675,11 @@ namespace TPL
 					int newIndex = Math.Min(firstSelectedIndex, _pages.Count - 1);
 					lstPages.SelectedIndex = newIndex;
 				}
-				else
-				{
-					// Không còn trang nào → clear preview
-					var oldDoc = _pdfViewer.Document;
-					_pdfViewer.Document = null;
-					oldDoc?.Dispose();
-					txtNoPreview.Visibility = Visibility.Visible;
-					UpdateZoomControls();
-				}
 			}
 			finally
 			{
 				_isReordering = false;
-				if (_pages.Count > 0)
-					LstPages_SelectionChanged(lstPages, null);
+				LstPages_SelectionChanged(lstPages, null);
 			}
 		}
 
@@ -706,7 +694,6 @@ namespace TPL
 			foreach (var item in selected)
 			{
 				item.RotationDelta = (item.RotationDelta + 90) % 360;
-				item.PreviewData = null;
 			}
 
 			// Force refresh preview if a rotated item is currently viewed
@@ -1369,7 +1356,7 @@ namespace TPL
 			_isClosing = true;
 			_previewZoomController.CancelPendingZoom();
 			ClearDropIndicator();
-			_previewRequestId++;
+			_previewCancellation?.Cancel();
 			_loadCancellation.Cancel();
 			base.OnClosing(e);
 		}
@@ -1387,11 +1374,10 @@ namespace TPL
 				_pdfViewer.Renderer.HandleCreated -= PdfRenderer_HandleCreated;
 				_pdfViewer.Renderer.ZoomChanged -= PdfRenderer_ZoomChanged;
 				_previewZoomController.Dispose();
-				var oldDoc = _pdfViewer?.Document;
-				if (_pdfViewer != null) _pdfViewer.Document = null;
-				oldDoc?.Dispose();
-				_currentPreviewStream?.Dispose();
-				_currentPreviewStream = null;
+				pdfHost.Dispose();
+				foreach (var entry in _previewCache)
+					entry.Preview.Dispose();
+				_previewCache.Clear();
 			}
 			catch (Exception ex)
 			{

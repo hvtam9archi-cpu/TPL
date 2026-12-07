@@ -709,7 +709,7 @@
                         </Border>
 
                         <Grid Grid.Row="1">
-                            <WindowsFormsHost x:Name="pdfHost" Margin="0"/>
+                            <WindowsFormsHost x:Name="pdfHost" Margin="0" Visibility="Hidden"/>
                             <!-- Placeholder when no page selected -->
                             <TextBlock x:Name="txtNoPreview" Text="Select a page to preview"
                                        Foreground="{StaticResource LabelBrush}" FontSize="14" FontFamily="Segoe UI"
