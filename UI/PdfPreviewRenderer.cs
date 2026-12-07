@@ -238,8 +238,10 @@ namespace TPL
 			_rasters.TryGetValue(page, out PdfPageRaster existing);
 			int pixelsToReplace = existing?.PixelCount ?? 0;
 			int pagesToAdd = existing == null ? 1 : 0;
+			// At low zoom a document can fit more than 32 short pages in the viewport.
+			int pageLimit = Math.Max(MaxCachedPages, _lastVisible - _firstVisible + 2);
 			var node = _rasterOrder.Last;
-			while (_cachedPixels - pixelsToReplace + pixels > MaxCachedPixels || _rasters.Count + pagesToAdd > MaxCachedPages)
+			while (_cachedPixels - pixelsToReplace + pixels > MaxCachedPixels || _rasters.Count + pagesToAdd > pageLimit)
 			{
 				while (node != null && (node.Value == page || (node.Value >= _firstVisible && node.Value <= _lastVisible)))
 					node = node.Previous;
