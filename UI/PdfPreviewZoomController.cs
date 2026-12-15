@@ -15,9 +15,9 @@ namespace TPL
 		private const uint RedrawInvalidate = 0x0001;
 		private const uint RedrawFrame = 0x0400;
 		private const int ZoomIntervalMilliseconds = 15;
-		private const int FallbackZoomIntervalMilliseconds = 80;
 		private const int ZoomSettleMilliseconds = 140;
-		private readonly PdfRenderer _renderer;
+		private const double ZoomTolerance = 0.0001;
+		private readonly PdfPreviewRenderer _renderer;
 		private readonly Timer _timer;
 		private IPdfDocument _pendingDocument;
 		private double? _pendingZoom;
@@ -27,7 +27,7 @@ namespace TPL
 		private long _lastFrameTime;
 		private bool _disposed;
 
-		internal PdfPreviewZoomController(PdfRenderer renderer)
+		internal PdfPreviewZoomController(PdfPreviewRenderer renderer)
 		{
 			_renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
 			_timer = new Timer { Interval = ZoomIntervalMilliseconds };
@@ -46,7 +46,7 @@ namespace TPL
 				double.IsNaN(zoom) || double.IsInfinity(zoom)) return;
 			if (_pendingDocument != null && _pendingDocument != _renderer.Document) CancelPendingZoom();
 			double target = Math.Max(_renderer.ZoomMin, Math.Min(zoom, _renderer.ZoomMax));
-			if (Math.Abs(target - RequestedZoom) < 0.0001) return;
+			if (Math.Abs(target - RequestedZoom) < ZoomTolerance) return;
 
 			if (!_pendingZoom.HasValue || anchor != _anchor)
 				_pendingAnchor = CaptureAnchor(anchor);
@@ -55,8 +55,7 @@ namespace TPL
 			_pendingZoom = target;
 			_anchor = anchor;
 			_lastInputTime = Stopwatch.GetTimestamp();
-			bool canAnimate = (_renderer as PdfPreviewRenderer)?.BeginInteractiveZoom() == true;
-			_timer.Interval = canAnimate ? ZoomIntervalMilliseconds : FallbackZoomIntervalMilliseconds;
+			_renderer.BeginInteractiveZoom();
 			if (!_timer.Enabled)
 			{
 				_lastFrameTime = _lastInputTime;
@@ -70,7 +69,7 @@ namespace TPL
 			_timer.Stop();
 			_pendingZoom = null;
 			_pendingDocument = null;
-			(_renderer as PdfPreviewRenderer)?.EndInteractiveZoom();
+			_renderer.EndInteractiveZoom();
 		}
 
 		internal void ApplyZoom(double requestedZoom, Point requestedAnchor)
@@ -85,19 +84,19 @@ namespace TPL
 		private ZoomAnchor CaptureAnchor(Point requestedAnchor)
 		{
 			Point anchor = requestedAnchor;
-			PdfPoint pdfPoint = _renderer.ClientRectangle.Contains(anchor) ? _renderer.PointToPdf(anchor) : PdfPoint.Empty;
-			if (!pdfPoint.IsValid)
+			int page = _renderer.GetPageAt(anchor);
+			if (page < 0)
 			{
 				// The pointer must be over the page itself, not the surrounding surface.
 				anchor = new Point(_renderer.ClientSize.Width / 2, _renderer.ClientSize.Height / 2);
-				pdfPoint = _renderer.PointToPdf(anchor);
+				page = _renderer.GetPageAt(anchor);
 			}
 
-			Rectangle oldBounds = pdfPoint.IsValid ? GetPageBounds(pdfPoint.Page) : _renderer.DisplayRectangle;
+			Rectangle oldBounds = page >= 0 ? _renderer.GetPageClientBounds(page) : _renderer.DisplayRectangle;
 			if (oldBounds.Width <= 0 || oldBounds.Height <= 0) return default;
 			// Keep a page-relative fraction instead of PointToPdf's integer-rounded
 			// coordinates, which drift noticeably at high zoom near the page edges.
-			return new ZoomAnchor(anchor, pdfPoint.IsValid ? pdfPoint.Page : -1,
+			return new ZoomAnchor(anchor, page,
 				(anchor.X - oldBounds.Left) / (double)oldBounds.Width,
 				(anchor.Y - oldBounds.Top) / (double)oldBounds.Height);
 		}
@@ -106,7 +105,7 @@ namespace TPL
 		{
 			if (!anchor.IsValid) return;
 			double targetZoom = Math.Max(_renderer.ZoomMin, Math.Min(requestedZoom, _renderer.ZoomMax));
-			if (Math.Abs(targetZoom - _renderer.Zoom) < 0.0001) return;
+			if (Math.Abs(targetZoom - _renderer.Zoom) < ZoomTolerance) return;
 
 			// Updating zoom can change scrollbar visibility and scroll the old bitmap.
 			// Present only the final layout and anchor correction as a single repaint.
@@ -116,7 +115,7 @@ namespace TPL
 				if (redrawHandle != IntPtr.Zero) SendMessage(redrawHandle, SetRedrawMessage, IntPtr.Zero, IntPtr.Zero);
 				_renderer.Zoom = targetZoom;
 				Rectangle display = _renderer.DisplayRectangle;
-				Rectangle newBounds = anchor.Page >= 0 ? GetPageBounds(anchor.Page) : display;
+				Rectangle newBounds = anchor.Page >= 0 ? _renderer.GetPageClientBounds(anchor.Page) : display;
 				_renderer.SetDisplayRectLocation(new Point(
 					display.Left + (int)Math.Round(anchor.Location.X - newBounds.Left - anchor.RelativeX * newBounds.Width),
 					display.Top + (int)Math.Round(anchor.Location.Y - newBounds.Top - anchor.RelativeY * newBounds.Height)), false);
@@ -133,11 +132,6 @@ namespace TPL
 					_renderer.Invalidate();
 				}
 			}
-		}
-
-		private Rectangle GetPageBounds(int page)
-		{
-			return PdfPreviewRenderer.GetPageClientBounds(_renderer, page);
 		}
 
 		[DllImport("user32.dll", CharSet = CharSet.Auto)]
@@ -184,21 +178,19 @@ namespace TPL
 			try
 			{
 				long now = Stopwatch.GetTimestamp();
-				bool canAnimate = (_renderer as PdfPreviewRenderer)?.BeginInteractiveZoom() == true;
-				_timer.Interval = canAnimate ? ZoomIntervalMilliseconds : FallbackZoomIntervalMilliseconds;
 				double target = _pendingZoom.Value;
-				double zoom = target;
-				if (canAnimate)
-				{
-					double elapsed = (now - _lastFrameTime) * 1000.0 / Stopwatch.Frequency;
-					double distance = Math.Log(target / _renderer.Zoom);
-					if (Math.Abs(distance) > 0.001)
-						zoom = _renderer.Zoom * Math.Exp(distance * (1 - Math.Exp(-elapsed / 35.0)));
-				}
+				double current = _renderer.Zoom;
+				double elapsed = (now - _lastFrameTime) * 1000.0 / Stopwatch.Frequency;
+				double distance = Math.Log(target / current);
+				double eased = current * Math.Exp(distance * (1 - Math.Exp(-elapsed / 35.0)));
+				// Snap when the next eased step would be too small for ApplyZoom.
+				double zoom = Math.Abs(distance) > 0.001 && Math.Abs(eased - current) >= ZoomTolerance
+					? eased
+					: target;
 				_lastFrameTime = now;
 				ApplyZoom(zoom, _pendingAnchor);
-				if (!canAnimate || (Math.Abs(_renderer.Zoom - target) < 0.0001 &&
-					(now - _lastInputTime) * 1000.0 / Stopwatch.Frequency >= ZoomSettleMilliseconds))
+				if (Math.Abs(_renderer.Zoom - target) < ZoomTolerance &&
+					(now - _lastInputTime) * 1000.0 / Stopwatch.Frequency >= ZoomSettleMilliseconds)
 					CancelPendingZoom();
 			}
 			catch (Exception ex)
